@@ -42,6 +42,7 @@ class CoupleNotifier {
     if (!CoupleCloud.configured || me == null) return;
     final cloud = await CoupleCloud.instance();
     if (cloud == null || !cloud.paired) return;
+    cloud.syncBaby(settings);
     Attention.instance.start(cloud, me).catchError((Object _) {});
     await _initPlugin();
     await _plugin

@@ -6,6 +6,7 @@ import '../apps/registry.dart';
 import '../core/settings.dart';
 import '../core/together.dart';
 import '../couple/attention.dart';
+import '../couple/cloud.dart';
 import 'settings_page.dart';
 
 class HomePage extends StatelessWidget {
@@ -184,7 +185,7 @@ class HomePage extends StatelessWidget {
                 ),
               );
               if (isCouple) {
-                slivers.add(const SliverToBoxAdapter(child: _BabyCard()));
+                slivers.add(SliverToBoxAdapter(child: _BabyCard(settings: settings)));
                 if (items.isEmpty) continue;
                 slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 12)));
               }
@@ -269,19 +270,28 @@ class _CategoryStrip extends StatelessWidget {
   }
 }
 
-/// Décompte jusqu'à la naissance du bébé, avec la semaine de grossesse.
+/// Décompte jusqu'à la naissance du bébé, avec la semaine de grossesse ;
+/// puis son âge, une fois la naissance notée dans les réglages.
 class _BabyCard extends StatelessWidget {
-  const _BabyCard();
+  const _BabyCard({required this.settings});
+
+  final AppSettings settings;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final DateTime now = DateTime.now();
-    final BabyCountdown b = BabyCountdown(
-      kLastPeriod,
-      DateTime.utc(now.year, now.month, now.day),
-    );
+    final DateTime today = DateTime.utc(now.year, now.month, now.day);
+    final DateTime? birth = settings.babyBirth;
+    final BabyCountdown b = BabyCountdown(kLastPeriod, today);
+    final String title = birth == null
+        ? b.label
+        : babyTitle(settings.babyName.isEmpty ? 'Bébé' : settings.babyName, birth, today);
+    final String? detail = birth != null
+        ? 'Né·e le ${longDateLabel(birth)} à ${timeLabel(birth)}'
+        : (b.pregnancyLabel.isEmpty ? null : '${b.pregnancyLabel} · ${b.monthLabel}\nPrévu le ${b.dueLabel}');
+    final bool showProgress = birth == null && b.pregnancyLabel.isNotEmpty;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Material(
@@ -298,18 +308,20 @@ class _BabyCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      b.label,
+                      title,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: scheme.onTertiaryContainer,
                       ),
                     ),
-                    if (b.pregnancyLabel.isNotEmpty) ...<Widget>[
+                    if (detail != null) ...<Widget>[
                       const SizedBox(height: 2),
                       Text(
-                        '${b.pregnancyLabel} · ${b.monthLabel}\nPrévu le ${b.dueLabel}',
+                        detail,
                         style: theme.textTheme.bodySmall?.copyWith(color: scheme.onTertiaryContainer),
                       ),
+                    ],
+                    if (showProgress) ...<Widget>[
                       const SizedBox(height: 8),
                       ClipRRect(
                         borderRadius: BorderRadius.circular(4),

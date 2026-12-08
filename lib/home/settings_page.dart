@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../apps/registry.dart';
 import '../core/settings.dart';
+import '../core/together.dart';
 import '../couple/cloud.dart';
 
 const String kAppVersion = '0.1.0';
@@ -82,6 +83,19 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 _sectionTitle(context, 'Notre espace'),
                 const _CoupleSpace(),
+                _sectionTitle(context, 'Bébé'),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.child_friendly_outlined),
+                  title: Text(settings.babyBirth == null
+                      ? 'Naissance'
+                      : '${settings.babyName.isEmpty ? 'Bébé' : settings.babyName} est né·e'),
+                  subtitle: Text(settings.babyBirth == null
+                      ? 'Le jour J : prénom, date et heure (le bandeau affichera son âge)'
+                      : 'Le ${longDateLabel(settings.babyBirth!)} à ${timeLabel(settings.babyBirth!)}'),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => showDialog<void>(context: context, builder: (_) => _BirthDialog(settings)),
+                ),
                 _sectionTitle(context, 'Thème'),
                 SizedBox(
                   width: double.infinity,
@@ -198,6 +212,79 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 /// Code de l'espace partagé, pour relier un téléphone réinstallé.
+/// Prénom, date et heure de naissance du bébé.
+class _BirthDialog extends StatefulWidget {
+  const _BirthDialog(this.settings);
+
+  final AppSettings settings;
+
+  @override
+  State<_BirthDialog> createState() => _BirthDialogState();
+}
+
+class _BirthDialogState extends State<_BirthDialog> {
+  late final TextEditingController _name = TextEditingController(text: widget.settings.babyName);
+  late DateTime _at = widget.settings.babyBirth ?? DateTime.now();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final DateTime now = DateTime.now();
+    final DateTime? d = await showDatePicker(
+      context: context,
+      initialDate: _at.isAfter(now) ? now : _at,
+      firstDate: DateTime(2026, 9),
+      lastDate: now,
+    );
+    if (d != null) setState(() => _at = DateTime(d.year, d.month, d.day, _at.hour, _at.minute));
+  }
+
+  Future<void> _pickTime() async {
+    final TimeOfDay? t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
+    if (t != null) setState(() => _at = DateTime(_at.year, _at.month, _at.day, t.hour, t.minute));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Naissance'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
+        TextField(
+          controller: _name,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Prénom'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(onPressed: _pickDate, icon: const Icon(Icons.event), label: Text(longDateLabel(_at))),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(onPressed: _pickTime, icon: const Icon(Icons.schedule), label: Text(timeLabel(_at))),
+      ]),
+      actions: <Widget>[
+        if (widget.settings.babyBirth != null)
+          TextButton(
+            onPressed: () {
+              widget.settings.setBaby(null, '');
+              Navigator.of(context).pop();
+            },
+            child: const Text('Effacer'),
+          ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Annuler')),
+        FilledButton(
+          onPressed: () {
+            widget.settings.setBaby(_at, _name.text);
+            Navigator.of(context).pop();
+          },
+          child: const Text('Enregistrer'),
+        ),
+      ],
+    );
+  }
+}
+
 class _CoupleSpace extends StatelessWidget {
   const _CoupleSpace();
 

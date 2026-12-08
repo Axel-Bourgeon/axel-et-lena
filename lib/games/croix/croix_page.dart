@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 
 import '../../core/settings.dart';
 import '../../couple/cloud.dart';
+import 'board_view.dart';
 import 'engine.dart';
+import 'history.dart';
 
 /// Dictionnaire (Lexique 3.83), chargé une seule fois.
 Set<String>? _dico;
@@ -62,7 +64,15 @@ class _CroixPageState extends State<CroixPage> {
       racks[p.name] = bag.sublist(0, kRackSize);
       bag.removeRange(0, kRackSize);
     }
-    final starter = Person.values[rnd.nextInt(2)];
+    // Le perdant de la partie précédente commence ; au hasard sinon.
+    Person? starter;
+    String reason = ' (tiré au sort)';
+    try {
+      final h = await _historyRef.get();
+      starter = nextCroixStarter(parseCroixHistory(h.data()?['results']));
+      if (starter != null) reason = ' (perdant·e de la dernière partie)';
+    } catch (_) {}
+    starter ??= Person.values[rnd.nextInt(2)];
     await _ref.set({
       'status': 'playing',
       'turn': starter.name,
@@ -72,7 +82,7 @@ class _CroixPageState extends State<CroixPage> {
       'scores': {for (final p in Person.values) p.name: 0},
       'passes': 0,
       'moves': 0,
-      'last': {'by': '', 'text': 'Nouvelle partie : ${starter.label} commence.'},
+      'last': {'by': '', 'text': 'Nouvelle partie : ${starter.label} commence$reason.'},
       'startedAt': Timestamp.now(),
     });
     _clearLocal();
@@ -128,18 +138,32 @@ class _CroixPageState extends State<CroixPage> {
     return {'status': 'over', 'scores': s, 'winner': winner, 'endText': reason};
   }
 
-  void _recordHistory(Transaction tx, Map<String, Object> end) {
+  /// Ajoute la partie finie à l'historique, avec sa grille finale.
+  void _recordHistory(Transaction tx, Map<String, Object> end, Map<String, dynamic> d, {Map<String, String> placed = const {}}) {
     final s = end['scores'] as Map<String, int>;
+    final now = Timestamp.now();
     tx.set(
       _historyRef,
       {
         'results': FieldValue.arrayUnion([
-          {...s, 'winner': end['winner'], 'at': Timestamp.now()},
+          {
+            ...s,
+            'winner': end['winner'],
+            'at': now,
+            'id': '${now.millisecondsSinceEpoch}-${math.Random().nextInt(1 << 30)}',
+            'endText': end['endText'] ?? '',
+            'board': <String, Object?>{...?(d['board'] as Map<String, dynamic>?), ...placed},
+            if (d['startedAt'] != null) 'startedAt': d['startedAt'],
+          },
         ]),
       },
       SetOptions(merge: true),
     );
   }
+
+  void _openHistory() => Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => CroixHistoryPage(historyRef: _historyRef)),
+      );
 
   Future<void> _play(Map<String, dynamic> d) async {
     final board = boardFromMap(d['board'] as Map<String, dynamic>?);
@@ -198,7 +222,7 @@ class _CroixPageState extends State<CroixPage> {
       if (left.isEmpty && bag.isEmpty) {
         final end = _endGame(scores, racks, me, '${me.label} a posé sa dernière lettre.');
         update.addAll(end);
-        _recordHistory(tx, end);
+        _recordHistory(tx, end, d, placed: {for (final p in placed) cellId(p.r, p.c): p.tile.code});
       }
       tx.update(_ref, update);
       return '';
@@ -219,7 +243,7 @@ class _CroixPageState extends State<CroixPage> {
         final racks = {for (final p in Person.values) p.name: _list((d['racks'] as Map<String, dynamic>)[p.name])};
         final end = _endGame(_scores(d['scores']), racks, null, 'Trois tours passés chacun.');
         update.addAll(end);
-        _recordHistory(tx, end);
+        _recordHistory(tx, end, d);
       }
       tx.update(_ref, update);
       return '';
@@ -270,7 +294,7 @@ class _CroixPageState extends State<CroixPage> {
           'endText': '${me.label} a abandonné.',
         };
         tx.update(_ref, end);
-        _recordHistory(tx, {...end, 'scores': _scores(d['scores'])});
+        _recordHistory(tx, {...end, 'scores': _scores(d['scores'])}, d);
       });
       _clearLocal();
     } catch (_) {
@@ -348,6 +372,7 @@ class _CroixPageState extends State<CroixPage> {
           appBar: AppBar(
             title: const Text('Mots en croix'),
             actions: [
+              IconButton(tooltip: 'Parties passées', icon: const Icon(Icons.history), onPressed: _openHistory),
               IconButton(tooltip: 'Règles', icon: const Icon(Icons.help_outline), onPressed: _showRules),
               if (d != null && d['status'] == 'playing')
                 PopupMenuButton<String>(
@@ -375,8 +400,9 @@ class _CroixPageState extends State<CroixPage> {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: _historyRef.snapshots(),
       builder: (context, h) {
-        final results = (h.data?.data()?['results'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>();
-        final wins = {for (final p in Person.values) p.name: results.where((r) => r['winner'] == p.name).length};
+        final results = parseCroixHistory(h.data?.data()?['results']);
+        final wins = {for (final p in Person.values) p.name: results.where((r) => r.winner == p).length};
+        final next = nextCroixStarter(results);
         return ListView(padding: const EdgeInsets.all(24), children: [
           const Icon(Icons.grid_on, size: 56),
           const SizedBox(height: 12),
@@ -403,6 +429,23 @@ class _CroixPageState extends State<CroixPage> {
                     '${last['endText'] ?? ''} ${_winnerText(last['winner'] as String?)}',
                     textAlign: TextAlign.center,
                   ),
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => CroixFinalGridPage(
+                          record: CroixRecord.fromMap({
+                            ..._scores(last['scores']),
+                            'winner': last['winner'],
+                            'endText': last['endText'],
+                            'board': last['board'],
+                            'at': last['startedAt'] ?? Timestamp.now(),
+                          }),
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.grid_on),
+                    label: const Text('Voir la grille finale'),
+                  ),
                 ]),
               ),
             ),
@@ -413,8 +456,21 @@ class _CroixPageState extends State<CroixPage> {
               'Parties gagnées : ${Person.values.map((p) => '${p.label} ${wins[p.name]}').join(' · ')}',
               textAlign: TextAlign.center,
             ),
+            TextButton.icon(
+              onPressed: _openHistory,
+              icon: const Icon(Icons.history),
+              label: const Text('Parties passées'),
+            ),
           ],
           const SizedBox(height: 24),
+          Text(
+            next == null
+                ? 'Le premier joueur sera tiré au sort.'
+                : '${next.label} commencera (perdant·e de la dernière partie).',
+            textAlign: TextAlign.center,
+            style: text.bodySmall,
+          ),
+          const SizedBox(height: 8),
           FilledButton.icon(
             onPressed: _busy ? null : _newGame,
             icon: const Icon(Icons.play_arrow),
@@ -523,7 +579,7 @@ class _CroixPageState extends State<CroixPage> {
                           )
                         : GestureDetector(
                             onTap: () => setState(() => _selected = _selected == i ? null : i),
-                            child: _TileView(
+                            child: CroixTile(
                               letter: rack[_order[i]],
                               joker: rack[_order[i]] == kJoker,
                               selected: _selected == i,
@@ -587,7 +643,7 @@ class _CroixPageState extends State<CroixPage> {
     final pending = _pending[k]?.tile;
     Widget child;
     if (placed != null || pending != null) {
-      child = _TileView(
+      child = CroixTile(
         letter: (placed ?? pending)!.letter,
         joker: (placed ?? pending)!.joker,
         pending: pending != null,
@@ -595,34 +651,7 @@ class _CroixPageState extends State<CroixPage> {
         small: true,
       );
     } else {
-      final b = bonusAt(r, c);
-      final color = switch (b) {
-        Bonus.tw => const Color(0xFFD9603B),
-        Bonus.dw => const Color(0xFFE9A3A0),
-        Bonus.tl => const Color(0xFF3F7FBF),
-        Bonus.dl => const Color(0xFFA9CBE8),
-        Bonus.start => const Color(0xFFE9A3A0),
-        Bonus.none => scheme.surfaceContainerHighest,
-      };
-      child = Container(
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
-        alignment: Alignment.center,
-        child: b == Bonus.none
-            ? null
-            : FittedBox(
-                child: Padding(
-                  padding: const EdgeInsets.all(1.5),
-                  child: Text(
-                    b.label,
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: b == Bonus.tw || b == Bonus.tl ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                ),
-              ),
-      );
+      child = EmptyCell(bonusAt(r, c));
     }
     return GestureDetector(
       onTap: () => _tapCell(r, c, board, rack),
@@ -652,63 +681,6 @@ class _CroixPageState extends State<CroixPage> {
         ),
         actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('OK'))],
       ),
-    );
-  }
-}
-
-class _TileView extends StatelessWidget {
-  const _TileView({
-    required this.letter,
-    this.joker = false,
-    this.selected = false,
-    this.pending = false,
-    this.recent = false,
-    this.small = false,
-  });
-
-  final String letter;
-  final bool joker, selected, pending, recent, small;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final bg = pending
-        ? const Color(0xFFFFE08A)
-        : (selected ? scheme.primary : (recent ? const Color(0xFFF3D9A4) : const Color(0xFFF4E6C8)));
-    final fg = selected ? scheme.onPrimary : const Color(0xFF3B2A14);
-    final shown = letter == kJoker ? '★' : letter;
-    final value = joker ? 0 : (kValues[letter] ?? 0);
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(small ? 3 : 6),
-        border: Border.all(color: pending ? const Color(0xFFB8860B) : const Color(0xFFC9B48A), width: pending ? 1.5 : 1),
-        boxShadow: small ? null : const [BoxShadow(color: Color(0x33000000), blurRadius: 2, offset: Offset(0, 1))],
-      ),
-      child: Stack(children: [
-        Center(
-          child: FittedBox(
-            child: Padding(
-              padding: EdgeInsets.all(small ? 2 : 6),
-              child: Text(
-                shown,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: joker && letter != kJoker ? const Color(0xFF8A5A00) : fg,
-                ),
-              ),
-            ),
-          ),
-        ),
-        if (letter != kJoker)
-          Positioned(
-            right: small ? 1 : 3,
-            bottom: small ? 0 : 2,
-            child: Text('$value', style: TextStyle(fontSize: small ? 6 : 10, color: fg, fontWeight: FontWeight.w600)),
-          ),
-      ]),
     );
   }
 }
@@ -758,7 +730,7 @@ class _SwapDialogState extends State<_SwapDialog> {
             onTap: () => setState(() => _chosen.contains(i) ? _chosen.remove(i) : _chosen.add(i)),
             child: SizedBox.square(
               dimension: 42,
-              child: _TileView(letter: widget.rack[i], joker: widget.rack[i] == kJoker, selected: _chosen.contains(i)),
+              child: CroixTile(letter: widget.rack[i], joker: widget.rack[i] == kJoker, selected: _chosen.contains(i)),
             ),
           ),
       ]),

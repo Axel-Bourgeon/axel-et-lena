@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -5,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/settings.dart';
 import 'firebase_config.dart';
 
 /// Accès à l'espace partagé du couple dans Firestore.
@@ -52,6 +54,21 @@ class CoupleCloud {
   CollectionReference<Map<String, dynamic>> get pings => _couple.collection('pings');
   CollectionReference<Map<String, dynamic>> get motdujour => _couple.collection('motdujour');
   CollectionReference<Map<String, dynamic>> get games => _couple.collection('games');
+
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _babySub;
+
+  /// Naissance du bébé (prénom, date et heure) : couples/{code}.baby, gardée
+  /// identique sur les deux téléphones.
+  void syncBaby(AppSettings settings) {
+    settings.onBabyEdited = (b) => _couple.update({'baby': b}).catchError((Object _) {});
+    _babySub?.cancel();
+    _babySub = _couple.snapshots().listen((s) {
+      final b = s.data()?['baby'];
+      if (b is! Map) return;
+      final birth = b['birth'] is String ? DateTime.tryParse(b['birth'] as String) : null;
+      settings.setBaby(birth, b['name'] is String ? b['name'] as String : '', edited: false);
+    }, onError: (Object _) {});
+  }
 
   /// Petite notification automatique pour l'autre (fin de mot du jour, tour
   /// de jeu…). Un seul document par expéditeur : le dernier remplace l'ancien.

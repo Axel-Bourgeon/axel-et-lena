@@ -46,4 +46,12 @@ void main() {
     expect(formatThousands(999), '999');
     expect(formatThousands(1234567), '1 234 567');
   });
+
+  test('titre du bandeau après la naissance', () {
+    final today = DateTime.utc(2027, 5, 10);
+    expect(babyTitle('Rose', DateTime(2027, 5, 10, 3, 12), today), "Rose est né·e aujourd'hui !");
+    expect(babyTitle('Rose', DateTime(2027, 5, 1, 23, 50), today), 'Rose a 9 jours');
+    expect(babyTitle('Bébé', DateTime(2027, 5, 12), today), 'Bébé arrive bientôt');
+    expect(longDateLabel(DateTime(2027, 5, 1)), '1er mai 2027');
+  });
 }

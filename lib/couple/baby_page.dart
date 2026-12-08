@@ -20,8 +20,9 @@ class BabyPage extends StatefulWidget {
 }
 
 class _BabyPageState extends State<BabyPage> {
-  static const _summaryKinds = [BabyKind.bottle, BabyKind.diaper, BabyKind.breast, BabyKind.sleep];
+  static const _summaryKinds = [BabyKind.bottle, BabyKind.diaper, BabyKind.breast, BabyKind.sleep, BabyKind.bath];
   Timer? _tick;
+  List<BabyEntry> _entries = const [];
 
   @override
   void initState() {
@@ -40,12 +41,18 @@ class _BabyPageState extends State<BabyPage> {
 
   String _who(String by) => Person.values.where((p) => p.name == by).firstOrNull?.label ?? '';
 
-  Future<void> _edit({BabyEntry? entry, BabyKind? kind}) async {
+  Future<void> _edit({BabyEntry? entry, BabyKind? kind, bool vitD = false}) async {
     final result = await showModalBottomSheet<BabyEntry>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _EntrySheet(entry: entry, kind: kind ?? entry!.kind, me: widget.me),
+      builder: (_) => _EntrySheet(
+        entry: entry,
+        kind: kind ?? entry!.kind,
+        me: widget.me,
+        entries: _entries,
+        vitD: vitD,
+      ),
     );
     if (result == null) return;
     HapticFeedback.lightImpact();
@@ -89,9 +96,11 @@ class _BabyPageState extends State<BabyPage> {
           if (snap.hasError) return Center(child: Text('Erreur : ${snap.error}'));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final entries = [for (final d in snap.data!.docs) BabyEntry.fromDoc(d)];
+          _entries = entries;
           final latest = latestByKind(entries);
           final now = DateTime.now();
-          final ml24 = bottleMlLast24h(entries, now);
+          final today = bottlesToday(entries, now);
+          final last24 = bottlesLast24h(entries, now);
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
             children: [
@@ -99,12 +108,23 @@ class _BabyPageState extends State<BabyPage> {
                 for (final k in _summaryKinds.take(2)) Expanded(child: _summary(context, k, latest[k], now)),
               ]),
               Row(children: [
-                for (final k in _summaryKinds.skip(2)) Expanded(child: _summary(context, k, latest[k], now)),
+                for (final k in _summaryKinds.skip(2).take(2)) Expanded(child: _summary(context, k, latest[k], now)),
               ]),
-              if (ml24 > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text('Lait sur 24 h : $ml24 mL', textAlign: TextAlign.center, style: text.bodyMedium),
+              Row(children: [
+                Expanded(child: _summary(context, BabyKind.bath, latest[BabyKind.bath], now)),
+                Expanded(child: _vitaminCard(context, vitaminDToday(entries, now))),
+              ]),
+              if (last24.count > 0)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('🍼 Lait', style: text.labelLarge),
+                      const SizedBox(height: 4),
+                      Text("Aujourd'hui (depuis minuit) : ${today.count == 0 ? 'rien' : today.label}", style: text.bodyMedium),
+                      Text('Sur 24 h : ${last24.label}', style: text.bodyMedium),
+                    ]),
+                  ),
                 ),
               const SizedBox(height: 16),
               if (entries.isEmpty)
@@ -137,6 +157,39 @@ class _BabyPageState extends State<BabyPage> {
               if (e != null && e.details.isNotEmpty)
                 Text(e.details, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall),
               Text('Toucher pour noter', style: text.bodySmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _vitaminCard(BuildContext context, BabyEntry? given) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: given != null ? scheme.secondaryContainer : null,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: given != null ? null : () => _edit(kind: BabyKind.bottle, vitD: true),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('💧 Vitamine D', style: text.labelLarge),
+              const SizedBox(height: 4),
+              Text(given == null ? 'Pas encore' : 'Donnée ✓', style: text.titleMedium),
+              Text(
+                given == null ? "aujourd'hui" : 'à ${timeLabel(given.at)}${_who(given.by).isEmpty ? '' : ' par ${_who(given.by)}'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.bodySmall,
+              ),
+              Text(
+                given == null ? 'Toucher pour noter' : 'À refaire demain',
+                style: text.bodySmall?.copyWith(color: scheme.primary),
+              ),
             ],
           ),
         ),
@@ -201,10 +254,22 @@ class _BabyPageState extends State<BabyPage> {
 
 /// Saisie ou modification d'une entrée.
 class _EntrySheet extends StatefulWidget {
-  const _EntrySheet({required this.entry, required this.kind, required this.me});
+  const _EntrySheet({
+    required this.entry,
+    required this.kind,
+    required this.me,
+    required this.entries,
+    this.vitD = false,
+  });
   final BabyEntry? entry;
   final BabyKind kind;
   final Person me;
+
+  /// Toutes les entrées (pour savoir si la vitamine D a déjà été donnée).
+  final List<BabyEntry> entries;
+
+  /// Case vitamine D cochée d'avance.
+  final bool vitD;
 
   @override
   State<_EntrySheet> createState() => _EntrySheetState();
@@ -215,6 +280,7 @@ class _EntrySheetState extends State<_EntrySheet> {
   late Diaper? _diaper = widget.entry?.diaper ?? (widget.kind == BabyKind.diaper ? Diaper.wet : null);
   late final _ml = TextEditingController(text: widget.entry?.ml?.toString() ?? '');
   late final _note = TextEditingController(text: widget.entry?.note ?? '');
+  late bool _vitD = widget.entry?.vitD ?? widget.vitD;
 
   @override
   void dispose() {
@@ -239,6 +305,22 @@ class _EntrySheetState extends State<_EntrySheet> {
     );
     if (d == null) return;
     setState(() => _at = DateTime(d.year, d.month, d.day, _at.hour, _at.minute));
+  }
+
+  /// Case « vitamine D » : grisée si une autre entrée du même jour l'a déjà.
+  Widget _vitaminBox(BuildContext context) {
+    final given = vitaminDToday(widget.entries, _at, exceptId: widget.entry?.id);
+    final String? doneAt = given != null && !_vitD ? timeLabel(given.at) : null;
+    return CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      value: doneAt != null || _vitD,
+      onChanged: doneAt != null ? null : (v) => setState(() => _vitD = v ?? false),
+      title: const Text('Vitamine D donnée'),
+      subtitle: Text(doneAt != null
+          ? 'Déjà donnée ce jour-là à $doneAt'
+          : 'Une prise par jour, conseillée la première année'),
+    );
   }
 
   @override
@@ -284,6 +366,7 @@ class _EntrySheetState extends State<_EntrySheet> {
               selected: {_diaper!},
               onSelectionChanged: (s) => setState(() => _diaper = s.first),
             ),
+          if (k == BabyKind.bottle || k == BabyKind.breast) _vitaminBox(context),
           const SizedBox(height: 12),
           TextField(
             controller: _note,
@@ -300,6 +383,7 @@ class _EntrySheetState extends State<_EntrySheet> {
                 by: widget.entry?.by ?? widget.me.name,
                 ml: int.tryParse(_ml.text),
                 diaper: k == BabyKind.diaper ? _diaper : null,
+                vitD: (k == BabyKind.bottle || k == BabyKind.breast) && _vitD,
                 note: _note.text.trim(),
               ),
             ),

@@ -112,3 +112,41 @@ String formatThousands(int n) {
   }
   return b.toString();
 }
+
+/// Âge du bébé, ex. « 12 jours », « 5 semaines et 2 jours », « 3 mois et 4 jours ».
+/// [birth] et [today] : dates UTC à minuit.
+String babyAgeLabel(DateTime birth, DateTime today) {
+  final int days = today.difference(birth).inDays;
+  if (days < 0) return '';
+  String n(int v, String one, String many) => '$v ${v > 1 ? many : one}';
+  if (days < 14) return n(days, 'jour', 'jours');
+  if (days < 61) {
+    final int w = days ~/ 7, d = days % 7;
+    return d == 0 ? n(w, 'semaine', 'semaines') : '${n(w, 'semaine', 'semaines')} et ${n(d, 'jour', 'jours')}';
+  }
+  final TogetherSpan s = togetherSpan(birth, today);
+  final int months = s.years * 12 + s.months;
+  if (months < 24) {
+    return s.restDays == 0 ? '$months mois' : '$months mois et ${n(s.restDays, 'jour', 'jours')}';
+  }
+  return s.months == 0 ? n(s.years, 'an', 'ans') : '${n(s.years, 'an', 'ans')} et ${s.months} mois';
+}
+
+/// Titre du bandeau une fois bébé né : « Rose a 3 semaines », « Rose est
+/// né·e aujourd'hui ! ».
+String babyTitle(String who, DateTime birth, DateTime today) {
+  final DateTime day = DateTime.utc(birth.year, birth.month, birth.day);
+  final int days = today.difference(day).inDays;
+  if (days < 0) return '$who arrive bientôt';
+  if (days == 0) return "$who est né·e aujourd'hui !";
+  return '$who a ${babyAgeLabel(day, today)}';
+}
+
+/// « 1er mai 2027 ».
+String longDateLabel(DateTime d) {
+  const List<String> months = <String>[
+    'janvier', 'février', 'mars', 'avril', 'mai', 'juin', //
+    'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+  ];
+  return '${d.day == 1 ? '1er' : d.day} ${months[d.month - 1]} ${d.year}';
+}

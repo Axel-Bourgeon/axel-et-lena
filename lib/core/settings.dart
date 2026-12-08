@@ -55,6 +55,8 @@ const String _kHiddenTilesKey = 'settings.hiddenTiles';
 const String _kCalendarKey = 'settings.calendarApp';
 const String _kMeKey = 'settings.me';
 const String _kFavoritesKey = 'settings.favorites';
+const String _kBabyBirthKey = 'settings.babyBirth';
+const String _kBabyNameKey = 'settings.babyName';
 
 class AppSettings extends ChangeNotifier {
   AppSettings._(
@@ -105,6 +107,43 @@ class AppSettings extends ChangeNotifier {
       ),
       me: Person.values.where((Person p) => p.name == prefs.getString(_kMeKey)).firstOrNull,
     );
+  }
+
+  // ---- Naissance du bébé (partagée entre les deux téléphones) ----
+
+  /// Date et heure de naissance (heure locale), null tant que bébé n'est pas né.
+  DateTime? get babyBirth {
+    final String? s = _prefs.getString(_kBabyBirthKey);
+    return s == null ? null : DateTime.tryParse(s);
+  }
+
+  String get babyName => _prefs.getString(_kBabyNameKey) ?? '';
+
+  /// Format partagé : couples/{code}.baby.
+  Map<String, Object?> get baby => <String, Object?>{
+        'birth': babyBirth?.toIso8601String(),
+        'name': babyName,
+      };
+
+  /// Appelé quand la naissance est modifiée ici (pour l'autre téléphone).
+  void Function(Map<String, Object?> baby)? onBabyEdited;
+
+  Future<void> setBaby(DateTime? birth, String name, {bool edited = true}) async {
+    final Map<String, Object?> before = baby;
+    if (birth == null) {
+      await _prefs.remove(_kBabyBirthKey);
+    } else {
+      await _prefs.setString(_kBabyBirthKey, birth.toIso8601String());
+    }
+    if (name.trim().isEmpty) {
+      await _prefs.remove(_kBabyNameKey);
+    } else {
+      await _prefs.setString(_kBabyNameKey, name.trim());
+    }
+    final Map<String, Object?> after = baby;
+    if (before['birth'] == after['birth'] && before['name'] == after['name']) return;
+    notifyListeners();
+    if (edited) onBabyEdited?.call(after);
   }
 
   /// Relit les réglages (après une restauration depuis la sauvegarde).

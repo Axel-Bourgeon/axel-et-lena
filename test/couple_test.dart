@@ -37,4 +37,26 @@ void main() {
     expect(entries[2].details, '90 mL · a tout bu');
     expect(entries[0].toMap()['kind'], 'bottle');
   });
+
+  test('agenda bébé : lait depuis minuit, nombre de biberons, vitamine D', () {
+    final now = DateTime(2027, 5, 10, 8, 0);
+    final entries = [
+      BabyEntry(id: '1', kind: BabyKind.bottle, at: DateTime(2027, 5, 10, 7, 0), by: 'a', ml: 120, vitD: true),
+      BabyEntry(id: '2', kind: BabyKind.bottle, at: DateTime(2027, 5, 10, 3, 0), by: 'b'),
+      BabyEntry(id: '3', kind: BabyKind.bottle, at: DateTime(2027, 5, 9, 22, 0), by: 'a', ml: 100, vitD: true),
+      BabyEntry(id: '4', kind: BabyKind.bath, at: DateTime(2027, 5, 9, 19, 0), by: 'a'),
+    ];
+    final today = bottlesToday(entries, now);
+    expect(today.count, 2);
+    expect(today.ml, 120);
+    expect(today.label, '2 biberons · 120 mL');
+    expect(bottlesLast24h(entries, now).count, 3);
+    expect(bottlesLast24h(entries, now).ml, 220);
+    expect(vitaminDToday(entries, now)!.id, '1');
+    expect(vitaminDToday(entries, now, exceptId: '1'), isNull);
+    expect(entries[0].details, '120 mL · Vitamine D');
+    expect(entries[0].toMap()['vitD'], isTrue);
+    expect(entries[1].toMap().containsKey('vitD'), isFalse);
+    expect(latestByKind(entries)[BabyKind.bath]!.id, '4');
+  });
 }

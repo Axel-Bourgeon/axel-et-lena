@@ -92,10 +92,14 @@ Phase 1 — avant la naissance :
 - [x] Check-list valise maternité partagée (build-23)
 - [x] (build-23, 28 fiches dans assets/conseils/conseils.json) Appli « Conseils bébé » : par âge et par thème, hors ligne, sources officielles citées (ameli, Santé publique France / 1000 premiers jours, HAS, OMS), urgences avec numéros
 
+- [x] (2026-12-08) Mots en croix : le perdant de la partie précédente commence (égalité/1re partie : au hasard) ; historique des parties (bilan, grille finale, suppression) — mêmes changements que Cocon
+
 Phase 2 — pour avril :
 - [ ] Agenda : dodo avec chrono partagé ou heures début/fin ; tétée avec durée et côté
 - [ ] Agenda : stats 24 h / jour / semaine, graphiques, frise des 24 h
-- [ ] Date de naissance réelle → âge du bébé à l'accueil, conseils selon l'âge
+- [x] (2026-12-08) Réglages → Bébé → Naissance : prénom, date et heure (partagés via couples/{code}.baby) → le bandeau affiche l'âge du bébé
+- [x] (2026-12-08) Agenda : lait et biberons depuis minuit + sur 24 h, case vitamine D (grisée une fois donnée dans la journée), entrée « Bain »
+- [ ] Conseils selon l'âge du bébé
 
 Phase 3 :
 - [ ] Croissance (poids, taille, PC) avec courbes OMS
