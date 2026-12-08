@@ -41,7 +41,7 @@ class _BabyPageState extends State<BabyPage> {
 
   String _who(String by) => Person.values.where((p) => p.name == by).firstOrNull?.label ?? '';
 
-  Future<void> _edit({BabyEntry? entry, BabyKind? kind, bool vitD = false}) async {
+  Future<void> _edit({BabyEntry? entry, BabyKind? kind}) async {
     final result = await showModalBottomSheet<BabyEntry>(
       context: context,
       isScrollControlled: true,
@@ -51,7 +51,6 @@ class _BabyPageState extends State<BabyPage> {
         kind: kind ?? entry!.kind,
         me: widget.me,
         entries: _entries,
-        vitD: vitD,
       ),
     );
     if (result == null) return;
@@ -112,7 +111,7 @@ class _BabyPageState extends State<BabyPage> {
               ]),
               Row(children: [
                 Expanded(child: _summary(context, BabyKind.bath, latest[BabyKind.bath], now)),
-                Expanded(child: _vitaminCard(context, vitaminDToday(entries, now))),
+                const Expanded(child: SizedBox()),
               ]),
               if (last24.count > 0)
                 Card(
@@ -157,39 +156,6 @@ class _BabyPageState extends State<BabyPage> {
               if (e != null && e.details.isNotEmpty)
                 Text(e.details, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall),
               Text('Toucher pour noter', style: text.bodySmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _vitaminCard(BuildContext context, BabyEntry? given) {
-    final text = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      color: given != null ? scheme.secondaryContainer : null,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: given != null ? null : () => _edit(kind: BabyKind.bottle, vitD: true),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('💧 Vitamine D', style: text.labelLarge),
-              const SizedBox(height: 4),
-              Text(given == null ? 'Pas encore' : 'Donnée ✓', style: text.titleMedium),
-              Text(
-                given == null ? "aujourd'hui" : 'à ${timeLabel(given.at)}${_who(given.by).isEmpty ? '' : ' par ${_who(given.by)}'}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: text.bodySmall,
-              ),
-              Text(
-                given == null ? 'Toucher pour noter' : 'À refaire demain',
-                style: text.bodySmall?.copyWith(color: scheme.primary),
-              ),
             ],
           ),
         ),
@@ -259,7 +225,6 @@ class _EntrySheet extends StatefulWidget {
     required this.kind,
     required this.me,
     required this.entries,
-    this.vitD = false,
   });
   final BabyEntry? entry;
   final BabyKind kind;
@@ -267,9 +232,6 @@ class _EntrySheet extends StatefulWidget {
 
   /// Toutes les entrées (pour savoir si la vitamine D a déjà été donnée).
   final List<BabyEntry> entries;
-
-  /// Case vitamine D cochée d'avance.
-  final bool vitD;
 
   @override
   State<_EntrySheet> createState() => _EntrySheetState();
@@ -280,7 +242,7 @@ class _EntrySheetState extends State<_EntrySheet> {
   late Diaper? _diaper = widget.entry?.diaper ?? (widget.kind == BabyKind.diaper ? Diaper.wet : null);
   late final _ml = TextEditingController(text: widget.entry?.ml?.toString() ?? '');
   late final _note = TextEditingController(text: widget.entry?.note ?? '');
-  late bool _vitD = widget.entry?.vitD ?? widget.vitD;
+  late bool _vitD = widget.entry?.vitD ?? false;
 
   @override
   void dispose() {
@@ -317,9 +279,7 @@ class _EntrySheetState extends State<_EntrySheet> {
       value: doneAt != null || _vitD,
       onChanged: doneAt != null ? null : (v) => setState(() => _vitD = v ?? false),
       title: const Text('Vitamine D donnée'),
-      subtitle: Text(doneAt != null
-          ? 'Déjà donnée ce jour-là à $doneAt'
-          : 'Une prise par jour, conseillée la première année'),
+      subtitle: doneAt == null ? null : Text('Déjà donnée ce jour-là à $doneAt'),
     );
   }
 
