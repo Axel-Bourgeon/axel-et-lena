@@ -188,12 +188,8 @@ class _CroixPageState extends State<CroixPage> {
       final go = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Mot inconnu'),
-          content: Text(
-            '${unknown.join(', ')} ${many ? "ne sont pas" : "n'est pas"} dans le dictionnaire de l\'appli.\n\n'
-            'Tu peux ${many ? 'les' : 'le'} proposer à ${me.other.label} : s\'il ou elle accepte, ton coup compte. '
-            'Sinon, il est annulé et tu rejoues.',
-          ),
+          title: Text('${unknown.join(', ')} : hors dictionnaire'),
+          content: Text('${many ? 'Les' : 'Le'} proposer à ${me.other.label} ? En cas de refus, tu rejoues.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
             FilledButton(onPressed: () => Navigator.pop(context, true), child: Text('Proposer à ${me.other.label}')),
@@ -336,12 +332,8 @@ class _CroixPageState extends State<CroixPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Mot hors dictionnaire'),
-        content: Text(
-          '${by.label} propose ${unknown.join(', ')} (${p['score']} pts), '
-          '${unknown.length > 1 ? "qui ne sont pas" : "qui n'est pas"} dans le dictionnaire de l\'appli.\n\n'
-          'Tu es d\'accord ? Sinon, le coup est annulé et ${by.label} rejoue.',
-        ),
+        title: Text('${by.label} propose ${unknown.join(', ')}'),
+        content: Text('Hors dictionnaire, ${p['score']} pts. Tu acceptes ?'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Plus tard')),
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Refuser')),
