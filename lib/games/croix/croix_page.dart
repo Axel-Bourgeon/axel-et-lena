@@ -46,6 +46,11 @@ class _CroixPageState extends State<CroixPage> {
   String _rackSig = '';
   bool _busy = false;
 
+  /// Lettres d'un mot hors dictionnaire proposé, en attente de l'accord de
+  /// l'autre (pas encore sur le plateau ; le sac attend aussi).
+  Map<int, Tile> _proposal = const {};
+  String? _askedProposal;
+
   Person get me => widget.me;
 
   @override
@@ -105,6 +110,9 @@ class _CroixPageState extends State<CroixPage> {
         final d = snap.data();
         if (d == null || d['status'] != 'playing') throw const CoupleException('La partie est terminée');
         if (d['turn'] != me.name) throw const CoupleException("Ce n'est pas ton tour");
+        if (d['proposal'] != null) {
+          throw CoupleException('Un mot proposé attend la réponse de ${me.other.label}');
+        }
         final err = apply(d, tx);
         if (err.isNotEmpty) throw CoupleException(err);
       });
@@ -176,57 +184,205 @@ class _CroixPageState extends State<CroixPage> {
     final dico = await _loadDico();
     final unknown = eval.words.map((w) => w.text).where((w) => !dico.contains(w)).toSet();
     if (unknown.isNotEmpty && mounted) {
+      final many = unknown.length > 1;
       final go = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Mot inconnu'),
           content: Text(
-            '${unknown.join(', ')} ${unknown.length > 1 ? "ne sont pas" : "n'est pas"} dans le dictionnaire de l\'appli.\n\n'
-            'Si vous êtes d\'accord tous les deux, tu peux jouer quand même.',
+            '${unknown.join(', ')} ${many ? "ne sont pas" : "n'est pas"} dans le dictionnaire de l\'appli.\n\n'
+            'Tu peux ${many ? 'les' : 'le'} proposer à ${me.other.label} : s\'il ou elle accepte, ton coup compte. '
+            'Sinon, il est annulé et tu rejoues.',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Jouer quand même')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text('Proposer à ${me.other.label}')),
           ],
         ),
       );
-      if (go != true) return;
+      if (go == true) await _propose(placed, unknown);
+      return;
     }
     final mainWord = eval.words.first.text;
-    await _transact((d, tx) {
-      final board = boardFromMap(d['board'] as Map<String, dynamic>?);
-      final check = evaluate(board, placed);
-      if (!check.ok) return check.error!;
-      final racks = {for (final p in Person.values) p.name: _list((d['racks'] as Map<String, dynamic>)[p.name])};
-      final left = removeFromRack(racks[me.name]!, placed.map((p) => p.tile));
-      if (left == null) return 'Ton chevalet a changé : réessaie';
-      final bag = _list(d['bag']);
-      final draw = math.min(kRackSize - left.length, bag.length);
-      left.addAll(bag.sublist(0, draw));
-      bag.removeRange(0, draw);
-      racks[me.name] = left;
-      final scores = _scores(d['scores']);
-      scores[me.name] = scores[me.name]! + check.score;
-      final text = '${me.label} a joué ${check.words.map((w) => w.text).join(', ')} : ${check.score} pts'
-          '${placed.length == kRackSize ? ' (les 7 lettres !)' : ''}';
-      final update = <String, Object>{
-        for (final p in placed) 'board.${cellId(p.r, p.c)}': p.tile.code,
-        'bag': bag,
-        'racks': racks,
-        'scores': scores,
-        'passes': 0,
-        'moves': ((d['moves'] as num?)?.toInt() ?? 0) + 1,
-        'turn': me.other.name,
-        'last': {'by': me.name, 'text': text, 'cells': [for (final p in placed) cellId(p.r, p.c)]},
-      };
-      if (left.isEmpty && bag.isEmpty) {
-        final end = _endGame(scores, racks, me, '${me.label} a posé sa dernière lettre.');
-        update.addAll(end);
-        _recordHistory(tx, end, d, placed: {for (final p in placed) cellId(p.r, p.c): p.tile.code});
-      }
-      tx.update(_ref, update);
-      return '';
-    }, pingText: 'À toi ! ${me.label} a joué $mainWord (${eval.score} pts).');
+    await _transact(
+      (d, tx) => _applyMove(d, tx, me, placed),
+      pingText: 'À toi ! ${me.label} a joué $mainWord (${eval.score} pts).',
+    );
+  }
+
+  /// Applique le coup de [player] : plateau, chevalet, sac, score, tour.
+  /// Renvoie un message d'erreur, ou '' si tout va bien.
+  String _applyMove(Map<String, dynamic> d, Transaction tx, Person player, List<Placement> placed, {String note = ''}) {
+    final board = boardFromMap(d['board'] as Map<String, dynamic>?);
+    final check = evaluate(board, placed);
+    if (!check.ok) return check.error!;
+    final racks = {for (final p in Person.values) p.name: _list((d['racks'] as Map<String, dynamic>)[p.name])};
+    final left = removeFromRack(racks[player.name]!, placed.map((p) => p.tile));
+    if (left == null) return 'Le chevalet a changé : réessaie';
+    final bag = _list(d['bag']);
+    final draw = math.min(kRackSize - left.length, bag.length);
+    left.addAll(bag.sublist(0, draw));
+    bag.removeRange(0, draw);
+    racks[player.name] = left;
+    final scores = _scores(d['scores']);
+    scores[player.name] = scores[player.name]! + check.score;
+    final text = '${player.label} a joué ${check.words.map((w) => w.text).join(', ')} : ${check.score} pts'
+        '${placed.length == kRackSize ? ' (les 7 lettres !)' : ''}$note';
+    final update = <String, Object>{
+      for (final p in placed) 'board.${cellId(p.r, p.c)}': p.tile.code,
+      'bag': bag,
+      'racks': racks,
+      'scores': scores,
+      'passes': 0,
+      'moves': ((d['moves'] as num?)?.toInt() ?? 0) + 1,
+      'turn': player.other.name,
+      'proposal': FieldValue.delete(),
+      'last': {'by': player.name, 'text': text, 'cells': [for (final p in placed) cellId(p.r, p.c)]},
+    };
+    if (left.isEmpty && bag.isEmpty) {
+      final end = _endGame(scores, racks, player, '${player.label} a posé sa dernière lettre.');
+      update.addAll(end);
+      _recordHistory(tx, end, d, placed: {for (final p in placed) cellId(p.r, p.c): p.tile.code});
+    }
+    tx.update(_ref, update);
+    return '';
+  }
+
+  static List<Placement> _placementsOf(Map<String, dynamic> proposal) => [
+        for (final e in boardFromMap((proposal['cells'] as Map?)?.cast<String, dynamic>()).entries)
+          Placement(e.key ~/ kSize, e.key % kSize, e.value),
+      ];
+
+  /// Propose un coup avec un mot hors dictionnaire : rien ne bouge (plateau,
+  /// chevalet, sac) tant que l'autre n'a pas répondu.
+  Future<void> _propose(List<Placement> placed, Set<String> unknown) => _transact((d, tx) {
+        final check = evaluate(boardFromMap(d['board'] as Map<String, dynamic>?), placed);
+        if (!check.ok) return check.error!;
+        tx.update(_ref, {
+          'proposal': {
+            'id': '${DateTime.now().millisecondsSinceEpoch}',
+            'by': me.name,
+            'cells': {for (final p in placed) cellId(p.r, p.c): p.tile.code},
+            'unknown': unknown.toList(),
+            'score': check.score,
+          },
+          'last': {'by': me.name, 'text': '${me.label} propose ${unknown.join(', ')} : en attente de ${me.other.label}.'},
+        });
+        return '';
+      }, pingText: '${me.label} propose ${unknown.join(', ')} (hors dictionnaire) : es-tu d\'accord ?');
+
+  /// Réponse à la proposition de l'autre : le coup compte, ou il est annulé
+  /// et l'autre rejoue.
+  Future<void> _respond(String id, bool accept) async {
+    setState(() => _busy = true);
+    var words = '';
+    var score = 0;
+    try {
+      await _ref.firestore.runTransaction((tx) async {
+        final d = (await tx.get(_ref)).data();
+        final p = d?['proposal'];
+        if (d == null || d['status'] != 'playing' || p is! Map || p['id'] != id) {
+          throw const CoupleException("Cette proposition n'est plus d'actualité");
+        }
+        final proposal = p.cast<String, dynamic>();
+        final by = Person.values.where((x) => x.name == proposal['by']).firstOrNull;
+        if (by == null || by == me) throw const CoupleException("Cette proposition n'est plus d'actualité");
+        words = _list(proposal['unknown']).join(', ');
+        score = (proposal['score'] as num?)?.toInt() ?? 0;
+        if (accept) {
+          final err = _applyMove(d, tx, by, _placementsOf(proposal), note: ' (accepté par ${me.label})');
+          if (err.isNotEmpty) throw CoupleException(err);
+        } else {
+          tx.update(_ref, {
+            'proposal': FieldValue.delete(),
+            'last': {'by': me.name, 'text': '${me.label} a refusé $words : ${by.label} rejoue.'},
+          });
+        }
+      });
+      widget.cloud
+          .ping(
+            me.name,
+            'Mots en croix',
+            accept ? '${me.label} a accepté $words (+$score pts).' : '${me.label} a refusé $words : à toi de rejouer.',
+          )
+          .catchError((Object _) {});
+    } catch (e) {
+      _snack(e is CoupleException ? e.message : 'Impossible (connexion ?) : réessaie.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Retire sa propre proposition (on rejoue autre chose).
+  Future<void> _withdraw(String id) async {
+    try {
+      await _ref.firestore.runTransaction((tx) async {
+        final p = (await tx.get(_ref)).data()?['proposal'];
+        if (p is! Map || p['id'] != id || p['by'] != me.name) return;
+        tx.update(_ref, {
+          'proposal': FieldValue.delete(),
+          'last': {'by': me.name, 'text': '${me.label} a retiré sa proposition.'},
+        });
+      });
+    } catch (_) {
+      _snack('Impossible (connexion ?) : réessaie.');
+    }
+  }
+
+  /// Boîte de dialogue pour l'autre joueur, à l'arrivée d'une proposition.
+  Future<void> _askProposal(Map<String, dynamic> p, Person by) async {
+    if (!mounted) return;
+    final unknown = _list(p['unknown']);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Mot hors dictionnaire'),
+        content: Text(
+          '${by.label} propose ${unknown.join(', ')} (${p['score']} pts), '
+          '${unknown.length > 1 ? "qui ne sont pas" : "qui n'est pas"} dans le dictionnaire de l\'appli.\n\n'
+          'Tu es d\'accord ? Sinon, le coup est annulé et ${by.label} rejoue.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Plus tard')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Refuser')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Accepter')),
+        ],
+      ),
+    );
+    if (ok != null) await _respond(p['id'] as String, ok);
+  }
+
+  Widget _proposalBanner(BuildContext context, Map<String, dynamic> p, Person? by) {
+    final scheme = Theme.of(context).colorScheme;
+    final words = _list(p['unknown']).join(', ');
+    final mine = by == me;
+    final id = p['id'] as String? ?? '';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      child: Material(
+        color: scheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                mine
+                    ? 'Tu proposes $words : en attente de ${me.other.label}.'
+                    : '${by?.label ?? ''} propose $words (${p['score']} pts), hors dictionnaire.',
+                style: TextStyle(color: scheme.onTertiaryContainer),
+              ),
+            ),
+            if (mine)
+              TextButton(onPressed: _busy ? null : () => _withdraw(id), child: const Text('Retirer'))
+            else ...[
+              TextButton(onPressed: _busy ? null : () => _respond(id, false), child: const Text('Refuser')),
+              FilledButton(onPressed: _busy ? null : () => _respond(id, true), child: const Text('Accepter')),
+            ],
+          ]),
+        ),
+      ),
+    );
   }
 
   Future<void> _pass() async {
@@ -293,7 +449,7 @@ class _CroixPageState extends State<CroixPage> {
           'winner': me.other.name,
           'endText': '${me.label} a abandonné.',
         };
-        tx.update(_ref, end);
+        tx.update(_ref, {...end, 'proposal': FieldValue.delete()});
         _recordHistory(tx, {...end, 'scores': _scores(d['scores'])}, d);
       });
       _clearLocal();
@@ -327,6 +483,10 @@ class _CroixPageState extends State<CroixPage> {
 
   Future<void> _tapCell(int r, int c, Map<int, Tile> board, List<String> rack) async {
     final k = cellKey(r, c);
+    if (_proposal.isNotEmpty) {
+      _snack('Un mot proposé attend une réponse');
+      return;
+    }
     if (_pending.containsKey(k)) {
       setState(() => _pending.remove(k));
       return;
@@ -499,9 +659,31 @@ class _CroixPageState extends State<CroixPage> {
     final lastCells = _list(last?['cells']).toSet();
     _syncRack(rack);
 
+    // Mot hors dictionnaire proposé, en attente de réponse.
+    final prop = d['proposal'] is Map ? (d['proposal'] as Map).cast<String, dynamic>() : null;
+    final propBy = Person.values.where((p) => p.name == prop?['by']).firstOrNull;
+    _proposal = prop == null ? const {} : boardFromMap((prop['cells'] as Map?)?.cast<String, dynamic>());
+    if (prop != null && propBy != null && propBy != me && prop['id'] != _askedProposal) {
+      _askedProposal = prop['id'] as String?;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _askProposal(prop, propBy));
+    }
+
     final placed = [for (final e in _pending.entries) Placement(e.key ~/ kSize, e.key % kSize, e.value.tile)];
     final eval = placed.isEmpty ? null : evaluate(board, placed);
     final usedIdx = _pending.values.map((p) => p.rackIndex).toSet();
+    if (propBy == me) {
+      // Les lettres proposées ne sont plus sur le chevalet affiché.
+      for (final t in _proposal.values) {
+        final want = t.joker ? kJoker : t.letter;
+        for (int i = 0; i < rack.length; i++) {
+          if (rack[i] == want && !usedIdx.contains(i)) {
+            usedIdx.add(i);
+            break;
+          }
+        }
+      }
+    }
+    final canAct = myTurn && !_busy && prop == null;
 
     Widget score(Person p) {
       final active = d['turn'] == p.name;
@@ -531,12 +713,13 @@ class _CroixPageState extends State<CroixPage> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text(
-            '${myTurn ? 'À toi de jouer' : 'Au tour de ${me.other.label}'} · ${bag.length} lettre${bag.length > 1 ? 's' : ''} dans le sac'
+            '${prop != null ? (propBy == me ? 'Mot proposé' : 'Ta réponse est attendue') : (myTurn ? 'À toi de jouer' : 'Au tour de ${me.other.label}')} · ${bag.length} lettre${bag.length > 1 ? 's' : ''} dans le sac'
             '${last?['text'] != null ? '\n${last!['text']}' : ''}',
             textAlign: TextAlign.center,
             style: text.bodySmall,
           ),
         ),
+        if (prop != null) _proposalBanner(context, prop, propBy),
         const SizedBox(height: 4),
         Expanded(
           child: Center(
@@ -608,22 +791,24 @@ class _CroixPageState extends State<CroixPage> {
             ),
             IconButton(
               tooltip: 'Échanger des lettres',
-              onPressed: myTurn && !_busy ? () => _swap(rack, bag.length) : null,
+              onPressed: canAct ? () => _swap(rack, bag.length) : null,
               icon: const Icon(Icons.swap_vert),
             ),
             IconButton(
               tooltip: 'Passer',
-              onPressed: myTurn && !_busy ? _pass : null,
+              onPressed: canAct ? _pass : null,
               icon: const Icon(Icons.skip_next_outlined),
             ),
             const SizedBox(width: 4),
             Expanded(
               child: FilledButton(
-                onPressed: myTurn && !_busy && eval != null && eval.ok ? () => _play(d) : null,
+                onPressed: canAct && eval != null && eval.ok ? () => _play(d) : null,
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                 child: Text(
                   eval == null
-                      ? (myTurn ? 'Pose des lettres' : 'Pas ton tour')
+                      ? (prop != null
+                          ? (propBy == me ? 'En attente de ${me.other.label}' : 'Réponds à la proposition')
+                          : (myTurn ? 'Pose des lettres' : 'Pas ton tour'))
                       : (eval.ok ? 'Jouer · ${eval.score} pts' : eval.error!),
                   textAlign: TextAlign.center,
                   maxLines: 2,
@@ -640,7 +825,7 @@ class _CroixPageState extends State<CroixPage> {
   Widget _cell(int r, int c, Map<int, Tile> board, List<String> rack, Set<String> lastCells, ColorScheme scheme) {
     final k = cellKey(r, c);
     final placed = board[k];
-    final pending = _pending[k]?.tile;
+    final pending = _pending[k]?.tile ?? (placed == null ? _proposal[k] : null);
     Widget child;
     if (placed != null || pending != null) {
       child = CroixTile(
@@ -676,7 +861,7 @@ class _CroixPageState extends State<CroixPage> {
             '• Échanger des lettres ou passer fait perdre son tour.\n\n'
             'La partie finit quand le sac est vide et qu\'un joueur a posé toutes ses lettres : il gagne les points restant chez l\'autre. '
             'Elle finit aussi après 3 tours passés chacun.\n\n'
-            'Dictionnaire : Lexique 3.83 (lexique.org). Un mot inconnu peut être joué quand même si vous êtes d\'accord.',
+            'Dictionnaire : Lexique 3.83 (lexique.org). Un mot inconnu peut être proposé à l\'autre : s\'il ou elle accepte, le coup compte ; sinon il est annulé et on rejoue.',
           ),
         ),
         actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('OK'))],
